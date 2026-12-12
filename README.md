@@ -13,7 +13,7 @@ and tested with a supported Xbox Series title build.
 | Feature | What you get |
 |---|---|
 | **Grip haptics** | Game-authored stereo feedback on USB channels 3–4, with adjustable grip gain and optional extra road haptics. |
-| **Adaptive L2/R2** | Strong mode boosts eligible on-foot weapon and companion aim effects while preserving their trigger modes and zones. Driving retains native brake and throttle strengths. |
+| **Adaptive L2/R2** | Per-weapon trigger resistance and recoil profiles—distinct `L2` aim tension and `R2` trigger break/kickback across pistols, rifles, shotguns, snipers, and automatics. |
 | **R2 route-speed hold** | Proportional throttle tapering and rate limiting near the route target reduce RPM surging. Detent hysteresis steadies engagement, and coasting reduces brake-pumping on small speed drops. Press through for instant full-throttle kickdown. |
 | **Controller speaker** | Dedicated USB channel 2 with independent gain, automatic stereo and multichannel downmix to mono, and optional police dispatch routing via `LARP_DS_COP_SCANNER`. |
 | **Touchpad and light bar** | One-finger map pan, two-finger pinch zoom, and game-driven RGB lighting. The white Player 1 indicator lights while active and clears on exit. |
