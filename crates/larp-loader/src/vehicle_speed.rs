@@ -51,6 +51,12 @@ const NOTCH_RELEASE: f32 = 0.63;
 const KICKDOWN: f32 = 0.88;
 const BRAKE_REST_DEADZONE: f32 = 0.02;
 const AUTO_BRAKE_MARGIN_MPS: f32 = 1.5;
+const TAPER_BELOW_MPS: f32 = 2.5 / 3.6;
+const TAPER_ABOVE_MPS: f32 = 1.0 / 3.6;
+const MAINTENANCE_THROTTLE: f32 = 0.12;
+const THROTTLE_RISE_PER_SECOND: f32 = 1.5;
+const THROTTLE_FALL_PER_SECOND: f32 = 3.0;
+const MAX_THROTTLE_STEP_SECONDS: f32 = 0.05;
 
 type Drive = extern "system" fn(usize, usize, f32, f32, *mut f32, *mut f32, *mut f32);
 type Velocity = extern "system" fn(usize, *mut Vector);
@@ -109,11 +115,17 @@ struct RouteSample {
     speed: Option<f32>,
 }
 
+#[derive(Clone, Copy)]
+struct HoldState {
+    vehicle: (usize, u32),
+    throttle: Option<(Instant, f32)>,
+}
+
 thread_local! {
     static GATE_STATE: Cell<&'static str> = const { Cell::new("native gate not reached") };
     static CAPTURE_ROUTE: Cell<bool> = const { Cell::new(false) };
     static ROUTE_SAMPLE: Cell<Option<RouteSample>> = const { Cell::new(None) };
-    static HOLDING_VEHICLE: Cell<Option<(usize, u32)>> = const { Cell::new(None) };
+    static HOLD_STATE: Cell<Option<HoldState>> = const { Cell::new(None) };
     static HOLD_CONTROLS: Cell<Option<usize>> = const { Cell::new(None) };
     static UNCLAMPED_REQUEST: Cell<Option<f32>> = const { Cell::new(None) };
 }
@@ -182,6 +194,24 @@ fn resting_brake(braking: f32) -> f32 {
 
 fn should_apply_auto_brake(speed: Option<f32>, target: f32) -> bool {
     speed.is_some_and(|speed| speed - target > AUTO_BRAKE_MARGIN_MPS)
+}
+
+fn tapered_throttle(acceleration: f32, overspeed: f32) -> f32 {
+    let maintenance = acceleration.min(MAINTENANCE_THROTTLE);
+    if overspeed <= 0.0 {
+        let progress = (-overspeed / TAPER_BELOW_MPS).min(1.0);
+        maintenance + (acceleration - maintenance) * progress
+    } else {
+        maintenance * (1.0 - overspeed / TAPER_ABOVE_MPS).max(0.0)
+    }
+}
+
+fn slew_throttle(previous: f32, desired: f32, elapsed: Duration) -> f32 {
+    let dt = elapsed.as_secs_f32().min(MAX_THROTTLE_STEP_SECONDS);
+    desired.clamp(
+        previous - THROTTLE_FALL_PER_SECOND * dt,
+        previous + THROTTLE_RISE_PER_SECOND * dt,
+    )
 }
 
 fn planar_speed(id: u32) -> Option<f32> {
@@ -326,7 +356,7 @@ extern "system" fn gate(state: usize, controls: usize, frame: &Frame) -> u8 {
 }
 
 unsafe fn engage(state: usize, controls: usize, frame: &Frame) -> (GateAction, &'static str) {
-    let previously_holding = HOLDING_VEHICLE.take();
+    let previous_hold = HOLD_STATE.take();
     if !ACTIVE.load(Ordering::Relaxed) {
         return (GateAction::Stock, "controller inactive");
     }
@@ -363,19 +393,22 @@ unsafe fn engage(state: usize, controls: usize, frame: &Frame) -> (GateAction, &
         }
 
         at::<SetFlag>(SET_FLAG)(controls, 0x20, 1);
+        let previous_hold = previous_hold.filter(|hold| hold.vehicle == (vehicle, id));
         let hold = ROUTE_HOLD_READY.load(Ordering::Relaxed)
             && r2_detent()
-            && hold_band(raw_r2(), previously_holding == Some((vehicle, id)))
+            && hold_band(raw_r2(), previous_hold.is_some())
             && frame.acceleration > 0.0;
         let capture = hold || SETTINGS.get().is_some_and(|settings| settings.diagnostics);
         let previous_capture = CAPTURE_ROUTE.replace(capture);
-        let previous_hold = HOLD_CONTROLS.replace(hold.then_some(controls));
+        let previous_controls = HOLD_CONTROLS.replace(hold.then_some(controls));
         UNCLAMPED_REQUEST.set(None);
         ROUTE_SAMPLE.set(None);
         at::<Update>(UPDATE_CONTROLS)(controls);
-        HOLD_CONTROLS.set(previous_hold);
+        HOLD_CONTROLS.set(previous_controls);
         CAPTURE_ROUTE.set(previous_capture);
-        // Use the native pedal output before continuing into the title's speed cap.
+        let route_hold = UNCLAMPED_REQUEST.get().is_some();
+        let mut throttle = None;
+        // Use the native pedal path before continuing into the title's speed cap.
         if *((controls + 0x44) as *const u8) == 1 {
             let pedal = *((controls + 0x38) as *const f32);
             let flags = *((controls + 0x204) as *const u32);
@@ -387,12 +420,9 @@ unsafe fn engage(state: usize, controls: usize, frame: &Frame) -> (GateAction, &
             } else {
                 pedal
             };
-            if UNCLAMPED_REQUEST.get().is_some() {
+            if route_hold {
                 let target = *((controls + 0xac) as *const f32);
                 let speed = planar_speed(id);
-                if speed.is_some_and(|speed| speed > target) {
-                    *frame.gas = 0.0;
-                }
                 let requested_brake = *((controls + 0x3c) as *const f32);
                 if should_apply_auto_brake(speed, target)
                     && (0.0..=1.0).contains(&requested_brake)
@@ -400,11 +430,29 @@ unsafe fn engage(state: usize, controls: usize, frame: &Frame) -> (GateAction, &
                 {
                     *frame.brake = (*frame.brake).max(requested_brake);
                 }
+                if let Some(speed) = speed.filter(|_| target.is_finite()) {
+                    let now = Instant::now();
+                    // Use the steady pedal input so native gas oscillations do not feed back
+                    // into the taper. Brake output takes precedence over the throttle ramp.
+                    let output = if *frame.brake > 0.0 {
+                        0.0
+                    } else {
+                        let desired = tapered_throttle(frame.acceleration, speed - target);
+                        previous_hold
+                            .and_then(|hold| hold.throttle)
+                            .map_or(desired, |(last, previous)| {
+                                slew_throttle(previous, desired, now.saturating_duration_since(last))
+                                    .min(frame.acceleration)
+                            })
+                    };
+                    *frame.gas = output;
+                    throttle = Some((now, output));
+                }
             }
             *frame.auxiliary = *frame.brake;
         }
-        let reason = if UNCLAMPED_REQUEST.get().is_some() {
-            HOLDING_VEHICLE.set(Some((vehicle, id)));
+        let reason = if route_hold {
+            HOLD_STATE.set(Some(HoldState { vehicle: (vehicle, id), throttle }));
             "holding route speed"
         } else {
             "native gate active"
@@ -470,7 +518,7 @@ extern "system" fn drive(
         auxiliary,
     );
     if GATE_STATE.get() == "native gate not reached" {
-        HOLDING_VEHICLE.set(None);
+        HOLD_STATE.set(None);
     }
     // SAFETY: the original routine has returned and the caller's slots are live.
     if SETTINGS.get().is_some_and(|settings| settings.diagnostics) {
@@ -725,6 +773,30 @@ mod tests {
         assert!(!should_apply_auto_brake(Some(19.0), 20.0));
         assert!(!should_apply_auto_brake(Some(21.5), 20.0));
         assert!(should_apply_auto_brake(Some(21.6), 20.0));
+    }
+
+    #[test]
+    fn throttle_tapers_monotonically_through_target_speed() {
+        let pedal = 0.75;
+        let samples = [-1.0, -TAPER_BELOW_MPS, -0.4, -0.2, 0.0, 0.1, TAPER_ABOVE_MPS, 0.5];
+        let outputs = samples.map(|overspeed| tapered_throttle(pedal, overspeed));
+        assert_eq!(outputs[0], pedal);
+        assert_eq!(outputs[4], MAINTENANCE_THROTTLE);
+        assert_eq!(outputs[7], 0.0);
+        assert!(outputs.windows(2).all(|pair| pair[0] >= pair[1]));
+
+        let dt = Duration::from_millis(16);
+        let mut output = MAINTENANCE_THROTTLE;
+        for overspeed in [0.01, -0.01, 0.01, -0.01].into_iter().cycle().take(24) {
+            let desired = tapered_throttle(pedal, overspeed);
+            let next = slew_throttle(output, desired, dt);
+            assert!((0.11..0.14).contains(&next));
+            output = next;
+        }
+        let falling = slew_throttle(pedal, 0.0, dt);
+        let rising = slew_throttle(0.0, pedal, dt);
+        assert!((falling - 0.702).abs() < 0.0001);
+        assert!((rising - 0.024).abs() < 0.0001);
     }
 
     #[test]
