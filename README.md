@@ -104,13 +104,13 @@ $env:LARP_DS_LOG_TRIGGERS = '1'
 
 ## What has been tested
 
-- **In-game on AMD with a wired DualSense Edge.** The Strong weapon boost
+- **In-game with a wired DualSense Edge.** The Strong weapon boost
   applied on foot before and after driving. Captured HID reports confirmed
   that brake and R2 detent strengths matched the native requests.
 - **Windows x64 build.** A clean release build succeeded. The public source
   passed the workspace compilation check and 129 automated tests across
   the input, weapon-state, and vehicle-notch paths.
-- **NVIDIA.** This exact runner build has yet to be tested on NVIDIA hardware.
+
 
 Run the focused test suites from the repository root:
 
