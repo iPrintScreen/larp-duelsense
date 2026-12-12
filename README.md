@@ -25,12 +25,11 @@ and tested with a supported Xbox Series title build.
 ## Documentation
 
 - [Setup and quickstart](docs/setup-and-quickstart.md) for building, installing, and setting up DualSense USB audio.
-- [Controls and input](docs/controls-and-input.md) and [example controls.ini](docs/controls.example.ini) for controller features and input configuration.
+- [Controls and input](docs/controls-and-input.md) for USB and SDL setup, haptics, triggers, the speaker, touchpad, and LEDs.
 - [Environment variables](docs/environment-variables.md) for haptics gain, speaker gain, Cop Scanner routing, and other settings.
 - [Windows launcher templates](docs/launchers/README.md) for Series S and Series X profiles.
 - [Releases and updates](docs/releases.md) for finding builds and updating your runner.
 - [FAQ](docs/faq.md) and [troubleshooting](docs/troubleshooting-and-crashes.md) for common setup, audio, and launch issues.
-- [DirectStorage benchmark](docs/dstorage-submit-benchmark.md) for reproducing developer performance measurements.
 
 ## Build and run
 

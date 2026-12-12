@@ -1,5 +1,7 @@
 # Pending-command capacity benchmark
 
+Developer reference for the inherited runtime storage scheduler.
+
 Run alone, in an optimized build:
 
 ```text

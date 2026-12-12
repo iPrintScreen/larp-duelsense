@@ -1,5 +1,7 @@
 # analyze.py: a redacted report of one measurement run
 
+Developer reference for processing inherited runtime performance captures.
+
 `analyze.py` reads the files one `tools/measure/Measure-Scene.ps1` run writes (`<tag>.summary.json`,
 `<tag>.presentmon.csv`, `<tag>.log`; the scripts are in #664) and needs nothing else: Python 3.10+, standard
 library only, no title, GPU or PresentMon.

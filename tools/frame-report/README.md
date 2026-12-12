@@ -1,5 +1,7 @@
 # Compare frame timing windows
 
+Developer reference for comparing inherited runtime frame timing.
+
 Run with Python 3.9 or newer. Give the log, a start (inclusive), an end
 (exclusive) and a new output stem. Use the same scene and settings for each run.
 

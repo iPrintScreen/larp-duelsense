@@ -2,7 +2,7 @@
 
 ## Do I need SDL?
 
-The runner supports native PlayStation HID and also sends DualSense adaptive triggers and light-bar effects through SDL when that backend is active. See [controller setup](controls-and-input.md#2-playstation-dualsense--dualsense-edge--dualshock-4).
+The runner supports native PlayStation HID and also sends DualSense adaptive triggers and light-bar effects through SDL when that backend is active. See [controller setup](controls-and-input.md#connect-and-choose-a-backend).
 
 ## Why do my triggers work while the grips and speaker are quiet?
 

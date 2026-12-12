@@ -1,5 +1,7 @@
 # Replacement shaders
 
+Developer reference for maintaining the inherited runtime shaders.
+
 HLSL of our own for title programs whose translation is the wrong shape: written by hand, or made from
 the translation (below, "From a translation"). Each file here,
 `<hash>.<stage>.hlsl`, compiles to `target/shader-replace/<hash>.<stage>.dxil`; every run uses the compiled

@@ -1,5 +1,7 @@
 # Native audio tests
 
+Developer reference for testing the inherited game-audio codecs.
+
 This standalone crate imports the real `crates/larp-hle/src/modules/audio.rs`
 and `larp-formats` codec, allowing the audio tests to run on 64-bit macOS or
 Linux without the Windows renderer. Only HLE export registration, HRESULT

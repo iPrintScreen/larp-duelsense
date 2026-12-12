@@ -1,5 +1,7 @@
 # Group related open PRs
 
+Maintainer reference for grouping related pull requests.
+
 Finds open PRs that should be reviewed together (`AGENTS.md` section 4: review
 related PRs together, merge them one at a time). Needs Python 3.9 or newer and
 an authenticated `gh`.

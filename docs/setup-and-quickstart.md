@@ -19,7 +19,7 @@ The runner is written to `target\release\larp.exe`. The source checkout contains
 1. Close the current runner. Back up its `bin\larp.exe`, then copy the built `larp.exe` into that `bin\` folder. For a first test, you can use a separate copy of your runtime.
 2. Keep the runtime resources your launcher already uses. Shader replacements must be available in `bin\shader-replace\` or through `LARP_SHADER_REPLACE`. The build generates replacement shaders under `target\shader-replace\` when DXC is available.
 3. Use your existing launcher if it starts the replacement executable and points to your title, data, and cache directories. For a new launcher, copy `1-Select-Game-Folder.bat` and one of the PlayStation `5-Play-*.bat` templates from [the launcher folder](launchers/README.md) into the runtime root. Run the picker once and select your title executable, then run the template for your existing Series S or Series X profile.
-4. To use SDL, put the x64 `SDL3.dll` beside `larp.exe` or set `LARP_SDL_PATH` to its folder. The runner also supports native PlayStation HID without SDL. See the [controller guide](controls-and-input.md#2-playstation-dualsense--dualsense-edge--dualshock-4) for backend details.
+4. To use SDL, put the x64 `SDL3.dll` beside `larp.exe` or set `LARP_SDL_PATH` to its folder. The runner also supports native PlayStation HID without SDL. See the [controller guide](controls-and-input.md#connect-and-choose-a-backend) for backend details.
 
 Keep backups of the previous runner and any saves you plan to move. Your launcher determines the active save and cache locations through `LARP_DATA_DIR` and `LARP_CACHE_DIR`.
 
