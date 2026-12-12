@@ -417,6 +417,7 @@ fn dualsense_effect(
     triggers: super::playstation::Triggers,
     light: [u8; 3],
     speaker: Option<bool>,
+    player_active: bool,
 ) -> [u8; 47] {
     let mut effect = [0; 47];
     // Compatible vibration, with the bit that disables USB audio haptics clear.
@@ -433,6 +434,7 @@ fn dualsense_effect(
         effect[0] |= 0x08;
         effect[21..32].copy_from_slice(&triggers.left);
     }
+    super::playstation::set_player_indicator(&mut effect, player_active);
     effect[44..47].copy_from_slice(&light);
     if let Some(enabled) = speaker {
         super::speaker::set_hid(&mut effect, enabled);
@@ -860,7 +862,7 @@ impl Thread<'_> {
                     continue;
                 }
                 let outgoing = playstation::resolve_trigger_transition(ds.sent, wanted);
-                let effect = dualsense_effect(output.motors, outgoing, output.light, output.speaker);
+                let effect = dualsense_effect(output.motors, outgoing, output.light, output.speaker, true);
                 // SAFETY: SDL owns the gamepad and copies the complete effects block.
                 if unsafe { (self.api.send_gamepad_effect)(pad.gamepad, effect.as_ptr().cast(), effect.len() as c_int) } {
                     if playstation::log_triggers() {
@@ -940,6 +942,7 @@ impl Thread<'_> {
                 let effect = dualsense_effect(
                     (0, 0), super::playstation::Triggers { left: off, right: off }, [0; 3],
                     ds.wired.then_some(false),
+                    false,
                 );
                 // SAFETY: still open and on the SDL owner thread.
                 unsafe { (self.api.send_gamepad_effect)(pad.gamepad, effect.as_ptr().cast(), effect.len() as c_int) };
@@ -975,9 +978,10 @@ mod tests {
         right[..4].copy_from_slice(&[0x25, 0x44, 0, 1]);
         let left = super::super::playstation::effect_off();
         let report = super::dualsense_effect(
-            (u16::MAX, 0), super::super::playstation::Triggers { left, right }, [1, 2, 3], None,
+            (u16::MAX, 0), super::super::playstation::Triggers { left, right }, [1, 2, 3], None, true,
         );
-        assert_eq!(report[..4], [0x0d, 0x44, 0, 255]);
+        assert_eq!(report[..4], [0x0d, 0x54, 0, 255]);
+        assert_eq!((report[8], report[43]), (0, 0x04));
         assert_eq!(report[10..21], right);
         assert_eq!(report[21..32], left);
         assert_eq!(report[44..47], [1, 2, 3]);
@@ -987,7 +991,7 @@ mod tests {
     fn sdl_usb_speaker_fields_preserve_haptics_and_triggers() {
         let off = super::super::playstation::effect_off();
         let triggers = super::super::playstation::Triggers { left: off, right: off };
-        let make = |speaker| dualsense_effect((u16::MAX, 0), triggers, [1, 2, 3], speaker);
+        let make = |speaker| dualsense_effect((u16::MAX, 0), triggers, [1, 2, 3], speaker, true);
         let wireless = make(None);
         let disabled = make(Some(false));
         let enabled = make(Some(true));

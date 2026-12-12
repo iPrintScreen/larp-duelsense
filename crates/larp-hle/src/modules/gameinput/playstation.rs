@@ -1025,20 +1025,26 @@ pub(super) fn rumble_report(
     high: u16,
     triggers: Triggers,
 ) -> Vec<u8> {
-    rumble_report_with_lightbar(pad, bluetooth, length, low, high, triggers, None)
+    rumble_report_with_lightbar(pad, bluetooth, length, (low, high), triggers, None, true)
+}
+
+/// The center white LED marks Player 1. Mic mute is owned by the controller/host.
+pub(super) fn set_player_indicator(common: &mut [u8], active: bool) {
+    common[1] |= 0x10;
+    common[43] = if active { 0x04 } else { 0 };
 }
 
 pub(super) fn rumble_report_with_lightbar(
     pad: Sony,
     bluetooth: bool,
     length: usize,
-    low: u16,
-    high: u16,
+    motors: (u16, u16),
     triggers: Triggers,
     lightbar: Option<[u8; 3]>,
+    player_active: bool,
 ) -> Vec<u8> {
-    let (low, high) = ((low >> 8) as u8, (high >> 8) as u8);
-    let min_usb = if pad == Sony::DualSense && lightbar.is_some() {
+    let (low, high) = ((motors.0 >> 8) as u8, (motors.1 >> 8) as u8);
+    let min_usb = if pad == Sony::DualSense {
         48
     } else {
         32
@@ -1080,6 +1086,7 @@ pub(super) fn rumble_report_with_lightbar(
     r[motors + 1] = low;
     match pad {
         Sony::DualSense => {
+            set_player_indicator(&mut r[common..], player_active);
             if triggers.right[0] != 0 {
                 r[common] |= 0x04;
                 r[common + 10..common + 21].copy_from_slice(&triggers.right);
@@ -1134,13 +1141,13 @@ pub(super) fn release_report(
         pad,
         bluetooth,
         length,
-        0,
-        0,
+        (0, 0),
         Triggers {
             left: effect_off(),
             right: effect_off(),
         },
         reset_lightbar.then_some(LIGHTBAR_DEFAULT),
+        false,
     )
 }
 
@@ -1291,6 +1298,66 @@ mod host {
         release_report, resolve_trigger_transition, rumble_report_with_lightbar, serial_mac,
         sync_active_hooks,
     };
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct NativeOutput {
+        motors: (u16, u16),
+        triggers: Triggers,
+        lightbar: Option<[u8; 3]>,
+        speaker: bool,
+    }
+
+    impl NativeOutput {
+        /// Track the last output the device actually accepted. A failed release
+        /// must still be encoded as an explicit release on the next tick.
+        fn try_send(
+            &mut self,
+            wanted: Self,
+            write_report: impl FnOnce(Triggers) -> bool,
+        ) -> Option<bool> {
+            if *self == wanted {
+                return None;
+            }
+            let outgoing = resolve_trigger_transition(self.triggers, wanted.triggers);
+            let written = write_report(outgoing);
+            if written {
+                *self = wanted;
+            }
+            Some(written)
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn failed_native_write_retries_the_same_motor_stop_and_trigger_release() {
+        let mut sent = NativeOutput {
+            motors: (0xff00, 0x8000),
+            triggers: Triggers { right: [0x21; 11], ..Triggers::default() },
+            lightbar: None,
+            speaker: false,
+        };
+        let before = sent;
+        let wanted = NativeOutput {
+            motors: (0, 0),
+            triggers: Triggers::default(),
+            ..sent
+        };
+        for succeeds in [false, true] {
+            assert_eq!(
+                sent.try_send(wanted, |outgoing| {
+                    let report = rumble_report_with_lightbar(
+                        Sony::DualSense, false, 64, wanted.motors, outgoing, wanted.lightbar, true,
+                    );
+                    assert_eq!(&report[3..5], &[0, 0]);
+                    assert_eq!(&report[11..22], &effect_off());
+                    succeeds
+                }),
+                Some(succeeds),
+            );
+            assert!(sent == if succeeds { wanted } else { before });
+        }
+        assert_eq!(sent.try_send(wanted, |_| panic!("output already sent")), None);
+    }
 
     /// How often to look for newly connected pads.
     const SCAN: Duration = Duration::from_secs(2);
@@ -1805,18 +1872,16 @@ mod host {
         };
         // The speeds and effects the pad was sent last (a new connection's
         // motors are still) and the ones the title wants.
-        let (mut sent, mut wanted) = ((0, 0), (0, 0));
-        // A pad keeps the last trigger effect it was sent (a run that ended,
-        // or crashed, with one set leaves it stiff); as if one were set, so
-        // the first report releases both triggers.
-        let mut sent_triggers = Triggers {
-            left: [0xFF; 11],
-            right: [0xFF; 11],
+        let mut wanted = (0, 0);
+        let mut sent = NativeOutput {
+            motors: (0, 0),
+            // Assume both triggers were active so the first report releases them.
+            triggers: Triggers { left: [0xFF; 11], right: [0xFF; 11] },
+            lightbar: None,
+            speaker: false,
         };
-        let mut sent_lightbar: Option<[u8; 3]> = None;
         use super::super::speaker;
         let speaker_capable = kind == Sony::DualSense && !bluetooth;
-        let mut sent_speaker = false;
         let mut headphones = false;
         let mut logged_payloads = Triggers::default();
         let mut write_failed = false;
@@ -1831,53 +1896,52 @@ mod host {
                 break 'pad "no event";
             }
             let (wanted_triggers, decision) = super::trigger_update();
-            let lightbar = lightbar();
-            let need_lightbar = lightbar.is_some() && lightbar != sent_lightbar;
-            let wanted_speaker = speaker_capable && !headphones && speaker::wants_hid();
-            if (wanted != sent || wanted_triggers != sent_triggers || need_lightbar || wanted_speaker != sent_speaker)
-                && reports.output > 0
-                && !wrote.is_null()
-            {
-                let outgoing_triggers = resolve_trigger_transition(sent_triggers, wanted_triggers);
-                sent = wanted;
-                sent_triggers = wanted_triggers;
-                sent_lightbar = lightbar;
-                let mut report = rumble_report_with_lightbar(
-                    kind,
-                    bluetooth,
-                    reports.output,
-                    wanted.0,
-                    wanted.1,
-                    outgoing_triggers,
-                    lightbar,
-                );
-                let speaker_changed = wanted_speaker != sent_speaker;
-                if speaker_changed {
-                    speaker::set_hid(&mut report[1..], wanted_speaker);
-                }
-                let written = write(handle, wrote, &report);
-                if written && kind == Sony::DualSense {
-                    larp_loader::vehicle_notch::record_r2_effect(outgoing_triggers.right);
-                }
-                if speaker_changed && written {
-                    sent_speaker = wanted_speaker;
-                    speaker::hid_ready(sent_speaker);
-                }
-                if written && kind == Sony::DualSense && super::log_triggers() {
-                    for (trigger, payload, last) in [
-                        ("L2", outgoing_triggers.left, &mut logged_payloads.left),
-                        ("R2", outgoing_triggers.right, &mut logged_payloads.right),
-                    ] {
-                        // A zero mode leaves this side out of the HID report.
-                        if payload[0] != 0 && *last != payload {
-                            tracing::info!(pad = id, bluetooth, trigger, mode = payload[0],
-                                ?payload, "adaptive triggers: HID payload changed");
-                            decision.log(trigger, payload);
-                            *last = payload;
+            let output = NativeOutput {
+                motors: wanted,
+                triggers: wanted_triggers,
+                lightbar: lightbar(),
+                speaker: speaker_capable && !headphones && speaker::wants_hid(),
+            };
+            let speaker_changed = output.speaker != sent.speaker;
+            if reports.output > 0 && !wrote.is_null() {
+                if let Some(written) = sent.try_send(output, |outgoing_triggers| {
+                    let mut report = rumble_report_with_lightbar(
+                        kind,
+                        bluetooth,
+                        reports.output,
+                        output.motors,
+                        outgoing_triggers,
+                        output.lightbar,
+                        true,
+                    );
+                    if speaker_changed {
+                        speaker::set_hid(&mut report[1..], output.speaker);
+                    }
+                    if !write(handle, wrote, &report) {
+                        return false;
+                    }
+                    if speaker_changed {
+                        speaker::hid_ready(output.speaker);
+                    }
+                    if kind == Sony::DualSense {
+                        larp_loader::vehicle_notch::record_r2_effect(outgoing_triggers.right);
+                        if super::log_triggers() {
+                            for (trigger, payload, last) in [
+                                ("L2", outgoing_triggers.left, &mut logged_payloads.left),
+                                ("R2", outgoing_triggers.right, &mut logged_payloads.right),
+                            ] {
+                                // Zero mode leaves this side out of the HID report.
+                                if payload[0] != 0 && *last != payload {
+                                    tracing::info!(pad = id, bluetooth, trigger, mode = payload[0],
+                                        ?payload, "adaptive triggers: HID payload changed");
+                                    decision.log(trigger, payload);
+                                    *last = payload;
+                                }
+                            }
                         }
                     }
-                }
-                if !written && !write_failed && !RELEASING.load(Ordering::Acquire)
+                    true
+                }) && !written && !write_failed && !RELEASING.load(Ordering::Acquire)
                 {
                     write_failed = true;
                     tracing::info!(
@@ -2009,10 +2073,10 @@ mod host {
                 wanted = asked;
             }
         };
-        if sent_speaker {
+        if sent.speaker {
             speaker::hid_ready(false);
             if reports.output > 0 && !wrote.is_null() {
-                let mut report = release_report(kind, bluetooth, reports.output, sent_lightbar.is_some());
+                let mut report = release_report(kind, bluetooth, reports.output, sent.lightbar.is_some());
                 speaker::set_hid(&mut report[1..], false);
                 let _ = write(handle, wrote, &report);
             }
@@ -2023,7 +2087,7 @@ mod host {
             }
             if reports.output > 0 && !wrote.is_null() {
                 let report =
-                    release_report(kind, bluetooth, reports.output, sent_lightbar.is_some());
+                    release_report(kind, bluetooth, reports.output, sent.lightbar.is_some());
                 let _ = write(handle, wrote, &report);
             }
         }
@@ -2064,7 +2128,7 @@ mod host {
             left: effect_off(),
             right: effect_off(),
         };
-        let report = rumble_report_with_lightbar(kind, bluetooth, output_len, 0, 0, off, None);
+        let report = rumble_report_with_lightbar(kind, bluetooth, output_len, (0, 0), off, None, false);
         if !write(handle, wrote, &report) {
             tracing::debug!(
                 pad = kind.name(),
@@ -2468,7 +2532,8 @@ mod tests {
     fn rumble_reports_put_the_motors_where_sony_reads_them() {
         let r = rumble_report(Sony::DualSense, false, 48, 0xFF00, 0x8000, Triggers::default());
         assert_eq!(r.len(), 48);
-        assert_eq!(&r[..5], &[0x02, 0x03, 0x00, 0x80, 0xFF]);
+        assert_eq!(&r[..5], &[0x02, 0x03, 0x10, 0x80, 0xFF]);
+        assert_eq!((r[9], r[44]), (0, 0x04));
         let r = rumble_report(Sony::DualShock4, false, 32, 0x1000, 0x2000, Triggers::default());
         assert_eq!(r.len(), 32);
         assert_eq!(&r[..6], &[0x05, 0x01, 0x00, 0x00, 0x20, 0x10]);
@@ -2484,7 +2549,8 @@ mod tests {
             }
         }
         let r = rumble_report(Sony::DualSense, true, 547, 0xFFFF, 0, Triggers::default());
-        assert_eq!(&r[..7], &[0x31, 0x00, 0x10, 0x03, 0x00, 0x00, 0xFF]);
+        assert_eq!(&r[..7], &[0x31, 0x00, 0x10, 0x03, 0x10, 0x00, 0xFF]);
+        assert_eq!((r[11], r[46]), (0, 0x04));
         let r = rumble_report(Sony::DualShock4, true, 547, 0xFFFF, 0, Triggers::default());
         assert_eq!(&r[..8], &[0x11, 0xC0, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF]);
     }
@@ -2550,10 +2616,10 @@ mod tests {
             Sony::DualSense,
             false,
             48,
-            0,
-            0,
+            (0, 0),
             Triggers::default(),
             Some(title_presets::LIGHTBAR_MAGENTA),
+            true,
         );
         assert_eq!(usb[2] & 0x04, 0x04);
         assert_eq!(&usb[45..48], &[0xF3, 0x30, 0xD9]);
@@ -2562,10 +2628,10 @@ mod tests {
             Sony::DualSense,
             true,
             547,
-            0,
-            0,
+            (0, 0),
             Triggers::default(),
             Some(title_presets::LIGHTBAR_RED),
+            true,
         );
         assert_eq!(bt[4] & 0x04, 0x04);
         assert_eq!(&bt[47..50], &[0xFF, 0x00, 0x00]);
@@ -2578,10 +2644,10 @@ mod tests {
             Sony::DualShock4,
             false,
             32,
-            0x8000,
-            0x4000,
+            (0x8000, 0x4000),
             Triggers::default(),
             Some(title_presets::LIGHTBAR_MAGENTA),
+            true,
         );
         assert_eq!(usb[0], 0x05);
         assert_eq!(usb[1], 0x03);
@@ -2593,10 +2659,10 @@ mod tests {
             Sony::DualShock4,
             true,
             547,
-            0x2000,
-            0x1000,
+            (0x2000, 0x1000),
             Triggers::default(),
             Some(title_presets::LIGHTBAR_RED),
+            true,
         );
         assert_eq!(bt[0], 0x11);
         assert_eq!(bt[1], 0xC0);
@@ -2674,7 +2740,8 @@ mod tests {
         let usb = release_report(Sony::DualSense, false, 48, false);
         assert_eq!(usb[0], 0x02);
         assert_eq!(usb[1], 0x03 | 0x04 | 0x08);
-        assert_eq!(usb[2] & 0x04, 0); // lightbar untouched
+        assert_eq!(usb[2], 0x10); // lightbar and mic LED untouched
+        assert_eq!(usb[44], 0); // clear the player indicator
         assert_eq!((usb[3], usb[4]), (0, 0)); // motors off
         assert_eq!(&usb[11..22], &effect_off()); // R2 off (0x05)
         assert_eq!(&usb[22..33], &effect_off()); // L2 off (0x05)
