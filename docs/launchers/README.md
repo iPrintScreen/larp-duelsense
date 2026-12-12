@@ -1,12 +1,12 @@
 # Windows Launcher Templates (KB+M, Xbox, PlayStation)
 
-Ready-to-use, pure-ASCII `.bat` launchers for the root of a LarpCity `Larp\` runtime folder (next to `bin\`, `controls.ini`, `cache\`, and `data\`).
+Ready-to-use, pure-ASCII `.bat` launchers for the root of a compatible LARP DualSense runtime folder (next to `bin\`, `controls.ini`, `cache\`, and `data\`).
 
-Each launcher pairs the right input mode (`LARP_CONTROLS`) with matching on-screen button prompts (`LARP_PROMPTS`) and writes timestamped logs under `logs\`. The console window of each play launcher is titled `LarpCity - Series S/X (...)`; folder, file and `LARP_*` variable names are unchanged.
+Each launcher pairs the right input mode (`LARP_CONTROLS`) with matching on-screen button prompts (`LARP_PROMPTS`) and writes timestamped logs under `logs\`. The console window of each play launcher is titled `LARP DualSense - Series S/X (...)`; folder, file and `LARP_*` variable names are unchanged.
 
 ## Quick Usage
 
-Copy the `.bat` files from this folder into the root of your `Larp\` folder, then:
+Copy the `.bat` files from this folder into the root of your runtime folder, then:
 
 1. **`1-Select-Game-Folder.bat`** — opens a file picker for the title executable and writes `game-exe.txt`.
    - *Creating `game-exe.txt` by hand:* put the full path to the game executable on the first line and save the file as UTF-8 without a BOM (Notepad: **UTF-8**, not *UTF-8 with BOM* or *ANSI*), the same way the file picker writes it. With another encoding, letters outside English (e.g. Cyrillic) can be misread, and older copies of these launchers reject any path saved with a BOM.

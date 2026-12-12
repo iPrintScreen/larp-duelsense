@@ -77,24 +77,15 @@ $env:LARP_PROMPTS = 'keys'
 
 ## 2. PlayStation DualSense / DualSense Edge / DualShock 4
 
-Enhanced `larp.exe` includes **native HID support** over **both USB and Bluetooth** — no third-party remappers needed!
+LARP DualSense accepts PlayStation input through native HID or SDL. Connect the controller with a USB data cable for grip haptics and speaker audio. For the first test, close any remapper that exposes the controller as a virtual Xbox pad and use the long trigger stops on the Edge.
 
-1. **Close DS4Windows and Steam completely** before launching! Both tools intercept or create virtual Xbox controllers that conflict with native HID polling.
-2. Connect your DualSense or DualShock 4 via USB or Bluetooth and launch `series-s.cmd` or `series-x.cmd`.
-3. **PlayStation Prompts** (`Cross`, `Circle`, `Square`, `Triangle`, `L1`–`R2`, `Touchpad`) activate **automatically** when `LARP_PROMPTS=auto` detects a PlayStation controller.
-4. **Full PS5 DualSense Features** activate **automatically** whenever a PlayStation pad is connected — including pads woken from sleep or plugged in **after** `larp` starts (build `1.0.2.1`; Xbox controllers keep stock Xbox rumble and trigger behavior while no PlayStation pad is connected, and `LARP_PROMPTS=auto` is still chosen once at start):
-   - **Adaptive Triggers** (`LARP_DS_TRIGGERS=1`, default auto): byte-accurate PS5 trigger effects (`Weapon`, `Feedback`, `MultiFeedback`, `Slope`, `Vibration`, `MultiVibration`) on L2 & R2 over USB and Bluetooth. Active triggers are automatically released (`0x05`) and rumble motors stopped when the game exits so triggers do not stay stiff.
-   - **R2 Vehicle Throttle Notch** & **PS5 Rumble Curve**: authentic PS5 70% R2 car throttle bump and PS5 dual-motor rumble split.
-   - **Dynamic Light Bar**: follows the title's live PS5 light bar effects (e.g. flashing red/blue police lights) unless overridden via `LARP_DS_LIGHTBAR`.
-   - **USB Audio Haptics (`PadHaptics`)** (`LARP_DS_HAPTICS=1`, default auto): streams the title's `PadHaptics` submix to channels 3–4 (the actuators) of the 4-channel USB DualSense audio endpoint when connected over USB. Channels 1–2 are zeroed, so the **DualSense built-in speaker stays silent**.
-   - **Capacitive Touchpad** (`LARP_DS_TOUCHPAD`, default `auto`/`on`, USB and Bluetooth): on the world map (build `1.0.2.1`), **1-finger drag** pans the map and **2-finger pinch** zooms smoothly around the center reticle; during gameplay, deliberate **4-direction 1-finger swipes** emit D-pad taps (up/down/left/right) with deadzone and duration filtering to ignore accidental thumb brushes. Set `LARP_DS_TOUCHPAD=map` for map pan/pinch only, `split` to also split right-half clicks to `Menu` (left half stays `View`), or `0`/`off` to disable capacitive gestures (physical click stays `View`).
-   - **Not with `SDL3.dll`:** the trigger effects and the light bar are sent by larp's own HID reader, which only runs while pads are read through XInput. If `SDL3.dll` is in `Larp\bin\` (or in the folder `LARP_SDL_PATH` names) and starts, SDL becomes the pad source and reads the gamepads it recognizes, a DualSense included, and larp's HID reader is not started, so the triggers and light bar get nothing from the game. `play.log` tells which path is active: `host pads: from SDL <version> (<path>)` means SDL, while `PlayStation pad connected` and `PlayStation pad active: ...` mean the HID reader. To get them, remove or rename `SDL3.dll`, or point `$env:LARP_SDL_PATH` in `launch.ps1` at an empty folder. See #1083 for reading PlayStation pads over HID even with SDL present.
-5. **Optional Customization** (live in **`F10 → Controls → Pad`**, or via `Larp\bin\launch.ps1`):
-   - **DualSense trigger intensity** (`LARP_DS_TRIGGER_STRENGTH`): scale adaptive trigger strength live between `Strong` (default), `Medium`, `Weak`, or `Off`
-   - **DualSense light bar** (`LARP_DS_LIGHTBAR`): switch live between `Dynamic (game)`, `Off`, `Blue`, `Red`, `Amber`, `Magenta`, `White` (or set any `#RRGGBB` hex color in env)
-   - **DualSense USB haptics & gain** (`LARP_DS_HAPTICS`, `LARP_HAPTICS_GAIN_DB`): toggle USB actuator haptics and adjust gain (`0` to `+14 dB`, default `+8 dB`) live in `F10 → Controls`
-   - `$env:LARP_DS_TRIGGER_RUMBLE = 'wall'` (use rigid wall instead of 28–80 Hz vibration for scalar trigger rumble fallback)
-   - `$env:LARP_PROMPTS = 'xbox'` (if you prefer Xbox ABXY icons on a PlayStation pad)
+- **Adaptive triggers.** L2 and R2 receive game-authored effects. Strong mode boosts eligible on-foot weapon effects and preserves native driving strengths. During a supported drive, hold the R2 notch to follow route speed and push through it for kickdown.
+- **Grip haptics and speaker.** The four-channel, 48 kHz USB endpoint carries the speaker on channel 2 and the grips on channels 3–4. The speaker has independent gain and a separate police dispatch toggle. See [USB and gain setup](setup-and-quickstart.md#set-up-the-dualsense-edge).
+- **Touchpad.** One finger pans the map and two fingers pinch to zoom on supported builds. Gamepad touchpad options are listed in the [environment reference](environment-variables.md#input-mouse--dualsense).
+- **Light bar and indicator.** The light bar can follow the game's RGB effects or use a fixed color. The runner also lights the white Player 1 indicator while active.
+- **Button prompts.** Set `LARP_PROMPTS=playstation` to select PlayStation prompts explicitly. The default `auto` chooses the prompt style at startup.
+
+SDL supports DualSense adaptive triggers and light-bar output in this fork. The startup log identifies the active backend with `host pads: from SDL` or `PlayStation pad connected`. See [the quickstart](setup-and-quickstart.md) for launch steps.
 
 ---
 

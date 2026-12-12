@@ -19,7 +19,7 @@ and tested with a supported Xbox Series title build.
 | **Touchpad and light bar** | One-finger map pan, two-finger pinch zoom, and game-driven light-bar output. |
 | **Trigger diagnostics** | Opt-in logs record the weapon hash and known name, L2/R2 payloads, and the boost decision. |
 
-[Build and run](#build-and-run) · [USB setup](#dualsense-edge-usb-setup) ·
+[Build and run](#build-and-run) · [USB setup](#dualsense-usb-setup) ·
 [Configuration](#environment-settings) · [Test results](#what-has-been-tested)
 
 ## Build and run
