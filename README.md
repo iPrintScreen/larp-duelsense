@@ -22,6 +22,16 @@ and tested with a supported Xbox Series title build.
 [Build and run](#build-and-run) · [USB setup](#dualsense-usb-setup) ·
 [Configuration](#environment-settings) · [Test results](#what-has-been-tested)
 
+## Documentation
+
+- [Setup and quickstart](docs/setup-and-quickstart.md) for building, installing, and setting up DualSense USB audio.
+- [Controls and input](docs/controls-and-input.md) and [example controls.ini](docs/controls.example.ini) for controller features and input configuration.
+- [Environment variables](docs/environment-variables.md) for haptics gain, speaker gain, Cop Scanner routing, and other settings.
+- [Windows launcher templates](docs/launchers/README.md) for Series S and Series X profiles.
+- [Releases and updates](docs/releases.md) for finding builds and updating your runner.
+- [FAQ](docs/faq.md) and [troubleshooting](docs/troubleshooting-and-crashes.md) for common setup, audio, and launch issues.
+- [DirectStorage benchmark](docs/dstorage-submit-benchmark.md) for reproducing developer performance measurements.
+
 ## Build and run
 
 Install Rust with rustup and the Visual Studio C++ build tools with a Windows
