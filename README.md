@@ -5,7 +5,7 @@
 ![DualSense Edge](https://img.shields.io/badge/DualSense%20Edge-USB-555)
 
 USB grip haptics, adaptive triggers, and controller speaker audio for the
-**DualSense Controllers** on Windows x64. Based on LarpCity AMD Refined
+**DualSense Controllers** on Windows x64. Based on Larp
 and tested with a supported Xbox Series title build.
 
 ## Features
