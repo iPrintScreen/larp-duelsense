@@ -12,11 +12,12 @@ and tested with a supported Xbox Series title build.
 
 | Feature | What you get |
 |---|---|
-| **Grip haptics** | Game-authored stereo feedback through the USB grip actuators, with adjustable gain and optional extra road layers. |
-| **Adaptive L2/R2** | Strong mode gives on-foot weapon and companion aim effects more resistance while keeping the game’s trigger zones. Driving retains native brake and throttle strengths. |
-| **R2 route-speed hold** | Hold R2 at the driving detent to follow the available route target. Press through the detent for full-throttle kickdown. |
-| **Controller speaker** | Supported controller sounds go to a separate USB speaker mix with its own gain. |
-| **Touchpad and light bar** | One-finger map pan, two-finger pinch zoom, and game-driven light-bar output. |
+| **Grip haptics** | Game-authored stereo feedback on USB channels 3–4, with adjustable grip gain and optional extra road haptics. |
+| **Adaptive L2/R2** | Strong mode boosts eligible on-foot weapon and companion aim effects while preserving their trigger modes and zones. Driving retains native brake and throttle strengths. |
+| **R2 route-speed hold** | Proportional throttle tapering and rate limiting near the route target reduce RPM surging. Detent hysteresis steadies engagement, and coasting reduces brake-pumping on small speed drops. Press through for instant full-throttle kickdown. |
+| **Controller speaker** | Dedicated USB channel 2 with independent gain, automatic stereo and multichannel downmix to mono, and optional police dispatch routing via `LARP_DS_COP_SCANNER`. |
+| **Touchpad and light bar** | One-finger map pan, two-finger pinch zoom, and game-driven RGB lighting. The white Player 1 indicator lights while active and clears on exit. |
+| **Native HID & SDL support** | Native USB HID and SDL backends retry failed trigger and rumble report writes automatically. |
 | **Trigger diagnostics** | Opt-in logs record the weapon hash and known name, L2/R2 payloads, and the boost decision. |
 
 [Build and run](#build-and-run) · [USB setup](#dualsense-usb-setup) ·
