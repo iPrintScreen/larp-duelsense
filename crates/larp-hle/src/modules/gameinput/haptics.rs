@@ -52,13 +52,13 @@ const GROUPS: usize = 0x18;
 const GROUP_SIZE: usize = 0x820;
 /// In a group: channel buffer pointers, channel count, output object,
 /// output (send) count.
-const GROUP_BUFFERS: usize = 0x670;
-const GROUP_CHANNELS: usize = 0x7d0;
-const GROUP_OUTPUT: usize = 0x7b0;
+pub(super) const GROUP_BUFFERS: usize = 0x670;
+pub(super) const GROUP_CHANNELS: usize = 0x7d0;
+pub(super) const GROUP_OUTPUT: usize = 0x7b0;
 const GROUP_SENDS: usize = 0x7cc;
 
 /// Samples per channel in a mixer frame.
-const FRAME: usize = 256;
+pub(super) const FRAME: usize = 256;
 /// The mixer's and the controller's rate.
 const RATE: u32 = 48_000;
 /// Ring capacity in stereo frames (~85 ms); older audio is dropped beyond it.

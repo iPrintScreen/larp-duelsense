@@ -10,7 +10,10 @@ use windows_sys::Win32::System::{
     Threading::GetCurrentProcess,
 };
 
-const FRAME: usize = 256;
+use super::haptics::{FRAME, GROUP_BUFFERS, GROUP_CHANNELS, GROUP_OUTPUT};
+
+// The pointer table must end before the mixer group's output-object field.
+const MAX_PLANES: usize = (GROUP_OUTPUT - GROUP_BUFFERS) / size_of::<*const f32>();
 const BACKLOG: usize = 2048;
 const MANAGER: usize = 0xa92_4088;
 const CREATE_GROUP: usize = 0x180_e380;
@@ -24,8 +27,11 @@ const SEND_BYTES: &[u8] = &[0x83, 0xfd, 6, 0x0f, 0x84, 0xf6, 3, 0, 0];
 const LOOKUP_TABLE: usize = 0x674_f470;
 const SPEAKER_SLOT: usize = LOOKUP_TABLE + (6 - 2) * 4;
 const SLOT_BYTES: &[u8] = &[0xa7, 0x7e, 0x69, 0xfe];
-const DISPATCH: usize = 0x0b9_a2aa;
-const DISPATCH_BYTES: &[u8] = &[0x66, 0x41, 0x89, 0x8e, 0x82, 3, 0, 0];
+const COP_SCANNER_STARTS: &[(usize, &[u8])] = &[
+    (0x0b9_a36c, &[0xe8, 0x3f, 0xd2, 0x90, 0xff]),
+    (0x0b9_a41c, &[0xe8, 0x8f, 0xd1, 0x90, 0xff]),
+];
+const START_VOICE: usize = 0x04a_75b0;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -119,16 +125,40 @@ pub(super) fn set_hid(block: &mut [u8], enabled: bool) {
     }
 }
 
-/// Copies one completed mono mix block. The output hook owns the title buffers.
+/// Copies one mixer block into the mono speaker queue.
+///
+/// # Safety
+/// The mixer hook supplies a live group whose non-null channel pointers
+/// address complete FRAME-sample blocks for the duration of the call.
 pub(super) unsafe fn capture(group: usize) {
-    if SELECTED.load(Ordering::Acquire) < 0 || GROUP.load(Ordering::Acquire) != group {
+    if group == 0 || SELECTED.load(Ordering::Acquire) < 0 || GROUP.load(Ordering::Acquire) != group {
         return;
     }
-    let samples = unsafe { *((group + 0x670) as *const *const f32) };
-    if samples.is_null() || unsafe { *((group + 0x7d0) as *const u32) } != 1 {
+    let channels = unsafe { *((group + GROUP_CHANNELS) as *const u32) } as usize;
+    if !(1..=MAX_PLANES).contains(&channels) {
         return;
     }
-    let samples = unsafe { std::slice::from_raw_parts(samples, FRAME) };
+    // The per-group output hook exposes planar PCM, one pointer per channel.
+    // The interleaved layout belongs to the later WASAPI output step.
+    let planes = unsafe {
+        std::slice::from_raw_parts((group + GROUP_BUFFERS) as *const *const f32, channels)
+    };
+    if planes.iter().any(|plane| plane.is_null()) {
+        return;
+    }
+    let mut mono = [0.0; FRAME];
+    let samples = if let [plane] = planes {
+        unsafe { std::slice::from_raw_parts(*plane, FRAME) }
+    } else {
+        let weight = 1.0 / channels as f32;
+        for &plane in planes {
+            let samples = unsafe { std::slice::from_raw_parts(plane, FRAME) };
+            for (sum, &sample) in mono.iter_mut().zip(samples) {
+                *sum += sample * weight;
+            }
+        }
+        &mono
+    };
     let mut ring = queue();
     if SELECTED.load(Ordering::Acquire) >= 0 {
         if ring.is_empty() && samples.iter().all(|sample| *sample == 0.0) {
@@ -241,20 +271,56 @@ fn selector_code() -> Vec<u8> {
     code
 }
 
+const COP_SCANNER_ENV: &str = "LARP_DS_COP_SCANNER";
+
+fn cop_scanner_enabled(raw: Option<&std::ffi::OsStr>) -> bool {
+    let Some(raw) = raw else { return true };
+    if raw.to_string_lossy().trim().is_empty() {
+        return false;
+    }
+    !matches!(
+        larp_core::switch::word_in(
+            COP_SCANNER_ENV,
+            Some(raw),
+            &["1", "on", "true", "yes", "0", "off", "false", "no"],
+        ),
+        Some("0" | "off" | "false" | "no")
+    )
+}
+
+fn cop_scanner_sites(enabled: bool) -> &'static [(usize, &'static [u8])] {
+    if enabled { COP_SCANNER_STARTS } else { &[] }
+}
+
+/// Restores the controller scanner route at either dispatch-only voice start.
+/// R9 holds the fully built voice descriptor. Leave the stock selector in place
+/// when the controller speaker is unavailable and tail-call the original target.
+fn cop_scanner_start_code(stub: usize, start_voice: usize) -> Result<Vec<u8>, String> {
+    let mut code = vec![0x9c, 0x50]; // pushfq; push rax
+    code.extend(selector_code());
+    // js over the store; mov byte ptr [r9 + 0x394], 6
+    code.extend_from_slice(&[0x78, 8, 0x41, 0xc6, 0x81, 0x94, 3, 0, 0, 6]);
+    code.extend_from_slice(&[0x58, 0x9d]); // pop rax; popfq
+    code.extend(jump(stub + code.len(), start_voice, 5, 0xe9)?);
+    Ok(code)
+}
+
 /// Installs only on the verified title build, before any title code runs.
 pub(super) unsafe fn install(base: usize, size: usize) -> Result<(), String> {
     if std::env::var("LARP_DS_SPEAKER").is_ok_and(|value| value.trim() == "0") {
         tracing::info!("controller speaker disabled by launch setting");
         return Ok(());
     }
-    let sites = [
+    let cop_scanner = cop_scanner_enabled(std::env::var_os(COP_SCANNER_ENV).as_deref());
+    let dispatch_sites = cop_scanner_sites(cop_scanner);
+    let mut sites = vec![
         (INIT, INIT_BYTES),
         (FALLBACK, FALLBACK_BYTES),
         (SEND, SEND_BYTES),
         (SPEAKER_SLOT, SLOT_BYTES),
-        (DISPATCH, DISPATCH_BYTES),
     ];
-    for (site, expected) in sites {
+    sites.extend_from_slice(dispatch_sites);
+    for &(site, expected) in &sites {
         if site + expected.len() > size
             || unsafe { std::slice::from_raw_parts((base + site) as *const u8, expected.len()) }
                 != expected
@@ -304,25 +370,19 @@ pub(super) unsafe fn install(base: usize, size: usize) -> Result<(), String> {
     let mut lookup_code = selector_code();
     lookup_code.extend_from_slice(&[0x79, 2, 0x31, 0xc0, 0xc3]); // Return stock zero if unavailable.
 
-    let mut dispatch_code = vec![0x9c, 0x50]; // The stock group-ID store does not change flags.
-    dispatch_code.extend(selector_code());
-    dispatch_code.extend_from_slice(&[0x78, 8, 0x41, 0xc6, 0x86, 0x94, 3, 0, 0, 6]);
-    dispatch_code.extend_from_slice(&[0x58, 0x9d]);
-    dispatch_code.extend_from_slice(DISPATCH_BYTES);
-    dispatch_code.extend(jump(
-        dispatch + dispatch_code.len(),
-        base + DISPATCH + DISPATCH_BYTES.len(),
-        5,
-        0xe9,
-    )?);
+    let dispatch_code = cop_scanner
+        .then(|| cop_scanner_start_code(dispatch, base + START_VOICE))
+        .transpose()?;
 
     for (dst, code) in [
         (initial, init_code),
         (fallback, fallback_code),
         (send, send_code),
         (lookup, lookup_code),
-        (dispatch, dispatch_code),
-    ] {
+    ]
+    .into_iter()
+    .chain(dispatch_code.map(|code| (dispatch, code)))
+    {
         unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), dst as *mut u8, code.len()) };
     }
     let mut old = 0;
@@ -331,13 +391,15 @@ pub(super) unsafe fn install(base: usize, size: usize) -> Result<(), String> {
     }
     unsafe { FlushInstructionCache(GetCurrentProcess(), page as _, 4096) };
 
-    let replacements = [
+    let mut replacements = vec![
         jump(base + INIT, initial, INIT_BYTES.len(), 0xe8)?,
         jump(base + FALLBACK, fallback, FALLBACK_BYTES.len(), 0xe9)?,
         jump(base + SEND, send, SEND_BYTES.len(), 0xe9)?,
         displacement(base + LOOKUP_TABLE, lookup)?.to_vec(),
-        jump(base + DISPATCH, dispatch, DISPATCH_BYTES.len(), 0xe9)?,
     ];
+    for &(site, expected) in dispatch_sites {
+        replacements.push(jump(base + site, dispatch, expected.len(), 0xe8)?);
+    }
     for (index, &(site, expected)) in sites.iter().enumerate() {
         if let Err(error) =
             unsafe { larp_loader::patch(base + site, expected, &replacements[index]) }
@@ -350,7 +412,11 @@ pub(super) unsafe fn install(base: usize, size: usize) -> Result<(), String> {
         }
     }
     INSTALLED.store(true, Ordering::Release);
-    tracing::info!("controller speaker route 6 hooks installed");
+    tracing::info!(
+        cop_scanner,
+        cop_scanner_call_sites = dispatch_sites.len(),
+        "controller speaker route 6 hooks installed"
+    );
     Ok(())
 }
 
@@ -363,6 +429,110 @@ mod tests {
         assert_eq!(gain(Some("0")), 1.0);
         assert_eq!(gain(Some("NaN")), gain(None));
         assert_eq!(gain(Some("99")), gain(Some("6")));
+    }
+
+    #[test]
+    fn cop_scanner_defaults_on_and_honors_switch_words() {
+        use std::ffi::OsStr;
+
+        assert!(cop_scanner_enabled(None));
+        for value in ["1", " TRUE ", "on", "yes"] {
+            assert!(cop_scanner_enabled(Some(OsStr::new(value))));
+        }
+        for value in ["0", " FALSE ", "off", "no", ""] {
+            assert!(!cop_scanner_enabled(Some(OsStr::new(value))));
+        }
+    }
+
+    #[test]
+    fn cop_scanner_toggle_patches_both_calls_or_leaves_both_stock() {
+        use std::ffi::OsStr;
+
+        let enabled = cop_scanner_sites(cop_scanner_enabled(Some(OsStr::new("1"))));
+        assert_eq!(
+            enabled.iter().map(|&(site, _)| site).collect::<Vec<_>>(),
+            [0x0b9_a36c, 0x0b9_a41c],
+        );
+        assert_eq!(cop_scanner_sites(cop_scanner_enabled(None)), enabled);
+        for off in ["0", "false"] {
+            assert!(cop_scanner_sites(cop_scanner_enabled(Some(OsStr::new(off)))).is_empty());
+        }
+        let stub = 0x0b9_b000;
+        for &(site, expected) in enabled {
+            let replacement = jump(site, stub, expected.len(), 0xe8).unwrap();
+            for (call, target) in [(expected, START_VOICE), (replacement.as_slice(), stub)] {
+                assert_eq!(call[0], 0xe8);
+                let relative = i32::from_le_bytes(call[1..].try_into().unwrap());
+                assert_eq!((site + call.len()).wrapping_add_signed(relative as isize), target);
+            }
+        }
+    }
+
+    #[test]
+    fn cop_scanner_stub_only_overrides_the_dispatch_descriptor_when_ready() {
+        let stub = 0x1000;
+        let code = cop_scanner_start_code(stub, START_VOICE).unwrap();
+        let gate = 2 + selector_code().len();
+        assert_eq!(&code[gate..gate + 2], &[0x78, 8]); // negative route skips the store
+        assert_eq!(&code[gate + 2..gate + 10], &[0x41, 0xc6, 0x81, 0x94, 3, 0, 0, 6]);
+        assert_eq!(&code[gate + 10..gate + 13], &[0x58, 0x9d, 0xe9]);
+        let tail_rel = i32::from_le_bytes(code[gate + 13..].try_into().unwrap());
+        assert_eq!((stub + code.len()).wrapping_add_signed(tail_rel as isize), START_VOICE);
+    }
+
+    #[test]
+    fn stereo_mixer_capture_downmixes_to_usb_channel_two() {
+        #[repr(align(8))]
+        struct TestGroup([u8; GROUP_CHANNELS + size_of::<u32>()]);
+
+        let mut group = TestGroup([0; GROUP_CHANNELS + size_of::<u32>()]);
+        let left: [f32; FRAME] = std::array::from_fn(|i| if i % 2 == 0 { 0.75 } else { -0.5 });
+        let right: [f32; FRAME] = std::array::from_fn(|i| if i % 2 == 0 { -0.25 } else { 0.25 });
+        let base = group.0.as_mut_ptr();
+        let planes = unsafe { base.add(GROUP_BUFFERS).cast::<*const f32>() };
+        let count = unsafe { base.add(GROUP_CHANNELS).cast::<u32>() };
+        unsafe {
+            planes.write(left.as_ptr());
+            planes.add(1).write(std::ptr::null());
+            count.write(0);
+        }
+
+        let _route = ROUTE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let old_group = GROUP.swap(base as usize, Ordering::AcqRel);
+        let old_selected = SELECTED.swap(6, Ordering::AcqRel);
+        let old_gain = GAIN.swap(1.0_f32.to_bits(), Ordering::Relaxed);
+        let old_logged = AUDIO_LOGGED.load(Ordering::Relaxed);
+        let old_queue = std::mem::take(&mut *queue());
+
+        unsafe { capture(base as usize) };
+        let with_no_channels = queued();
+        unsafe {
+            count.write(2);
+            capture(base as usize);
+        }
+        let with_missing_plane = queued();
+        unsafe {
+            planes.add(1).write(right.as_ptr());
+            capture(base as usize);
+        }
+        let with_stereo = queued();
+        let mut output = [0.0; FRAME * 4];
+        for frame in output.chunks_exact_mut(4) {
+            frame.copy_from_slice(&[0.0, 0.0, 0.5, -0.5]);
+        }
+        render(&mut output, 4);
+        let remaining = queued();
+
+        *queue() = old_queue;
+        AUDIO_LOGGED.store(old_logged, Ordering::Relaxed);
+        GAIN.store(old_gain, Ordering::Relaxed);
+        SELECTED.store(old_selected, Ordering::Release);
+        GROUP.store(old_group, Ordering::Release);
+
+        assert_eq!((with_no_channels, with_missing_plane, with_stereo, remaining), (0, 0, FRAME, 0));
+        for (i, frame) in output.chunks_exact(4).enumerate() {
+            assert_eq!(frame, &[0.0, (left[i] + right[i]) * 0.5, 0.5, -0.5]);
+        }
     }
 
     #[test]
