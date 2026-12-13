@@ -15,6 +15,13 @@ use super::haptics::{FRAME, GROUP_BUFFERS, GROUP_CHANNELS, GROUP_OUTPUT};
 // The pointer table must end before the mixer group's output-object field.
 const MAX_PLANES: usize = (GROUP_OUTPUT - GROUP_BUFFERS) / size_of::<*const f32>();
 const BACKLOG: usize = 2048;
+const SPEAKER_GAIN_DB: &str = "LARP_DS_SPEAKER_GAIN_DB";
+const DEFAULT_GAIN_DB: f32 = 12.0;
+// Bilinear 250 Hz one-pole high-pass at the USB endpoint's fixed 48 kHz rate.
+const HIGH_PASS_FEEDBACK: f32 = 0.967_799_07;
+const HIGH_PASS_INPUT: f32 = (1.0 + HIGH_PASS_FEEDBACK) * 0.5;
+const LIMITER_KNEE: f32 = 0.501_187_2; // -6 dBFS
+const LIMITER_CEILING: f32 = 0.99;
 const MANAGER: usize = 0xa92_4088;
 const CREATE_GROUP: usize = 0x180_e380;
 const REGISTER_GROUP: usize = 0x58f_baa0;
@@ -42,10 +49,54 @@ static SELECTED: AtomicI32 = AtomicI32::new(-1);
 static GROUP: AtomicUsize = AtomicUsize::new(0);
 static GROUP_ID: AtomicI32 = AtomicI32::new(-1);
 static GAIN: AtomicU32 = AtomicU32::new(0);
-static QUEUE: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
+static QUEUE: Mutex<SpeakerQueue> = Mutex::new(SpeakerQueue {
+    samples: VecDeque::new(),
+    high_pass: HighPass { input: 0.0, output: 0.0 },
+});
 static ROUTE_LOCK: Mutex<()> = Mutex::new(());
 
-fn queue() -> std::sync::MutexGuard<'static, VecDeque<f32>> {
+#[derive(Default)]
+struct SpeakerQueue {
+    samples: VecDeque<f32>,
+    high_pass: HighPass,
+}
+
+#[derive(Default)]
+struct HighPass {
+    input: f32,
+    output: f32,
+}
+
+impl HighPass {
+    fn process(&mut self, sample: f32, gain: f32) -> f32 {
+        if !sample.is_finite() {
+            *self = Self::default();
+            return 0.0;
+        }
+        let filtered = HIGH_PASS_INPUT * (sample - self.input)
+            + HIGH_PASS_FEEDBACK * self.output;
+        if !filtered.is_finite() {
+            *self = Self::default();
+            return 0.0;
+        }
+        self.input = sample;
+        self.output = filtered;
+        soft_limit(filtered * gain)
+    }
+}
+
+fn soft_limit(sample: f32) -> f32 {
+    let magnitude = sample.abs();
+    if magnitude <= LIMITER_KNEE {
+        return sample;
+    }
+    // Unity slope at the knee, then smoothly approach the ceiling.
+    let headroom = LIMITER_CEILING - LIMITER_KNEE;
+    let excess = magnitude - LIMITER_KNEE;
+    (LIMITER_CEILING - headroom * (headroom / (headroom + excess))).copysign(sample)
+}
+
+fn queue() -> std::sync::MutexGuard<'static, SpeakerQueue> {
     QUEUE.lock().unwrap_or_else(|error| error.into_inner())
 }
 
@@ -53,8 +104,8 @@ fn gain(text: Option<&str>) -> f32 {
     let db = text
         .and_then(|value| value.trim().parse::<f32>().ok())
         .filter(|db| db.is_finite())
-        .unwrap_or(-6.0);
-    10.0_f32.powf(db.clamp(-24.0, 6.0) / 20.0)
+        .unwrap_or(DEFAULT_GAIN_DB);
+    10.0_f32.powf(db.clamp(-24.0, 24.0) / 20.0)
 }
 
 pub(super) fn installed() -> bool {
@@ -70,7 +121,9 @@ fn update_route() {
     };
     if SELECTED.swap(id, Ordering::AcqRel) != id {
         if id < 0 {
-            queue().clear();
+            let mut queue = queue();
+            queue.samples.clear();
+            queue.high_pass = HighPass::default();
             AUDIO_LOGGED.store(false, Ordering::Relaxed);
         }
         tracing::info!(group_id = id, "controller speaker route changed");
@@ -159,7 +212,7 @@ pub(super) unsafe fn capture(group: usize) {
         }
         &mono
     };
-    let mut ring = queue();
+    let ring = &mut queue().samples;
     if SELECTED.load(Ordering::Acquire) >= 0 {
         if ring.is_empty() && samples.iter().all(|sample| *sample == 0.0) {
             return;
@@ -174,7 +227,7 @@ pub(super) fn queued() -> usize {
     if SELECTED.load(Ordering::Acquire) < 0 {
         0
     } else {
-        queue().len()
+        queue().samples.len()
     }
 }
 
@@ -183,17 +236,14 @@ pub(super) fn render(out: &mut [f32], channels: usize) {
         return;
     }
     let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
-    let mut ring = queue();
-    let frames = (out.len() / channels).min(ring.len());
+    let mut queue = queue();
+    let SpeakerQueue { samples, high_pass } = &mut *queue;
+    let frames = (out.len() / channels).min(samples.len());
     if frames > 0 && !AUDIO_LOGGED.swap(true, Ordering::Relaxed) {
         tracing::info!("controller speaker: first audio block submitted to USB channel 2");
     }
-    for (frame, sample) in out.chunks_exact_mut(channels).zip(ring.drain(..frames)) {
-        frame[1] = if sample.is_finite() {
-            (sample * gain).clamp(-1.0, 1.0)
-        } else {
-            0.0
-        };
+    for (frame, sample) in out.chunks_exact_mut(channels).zip(samples.drain(..frames)) {
+        frame[1] = high_pass.process(sample, gain);
     }
 }
 
@@ -331,11 +381,11 @@ pub(super) unsafe fn install(base: usize, size: usize) -> Result<(), String> {
         }
     }
     BASE.store(base, Ordering::Release);
-    GAIN.store(
-        gain(std::env::var("LARP_DS_SPEAKER_GAIN").ok().as_deref()).to_bits(),
-        Ordering::Relaxed,
-    );
-    queue().reserve(BACKLOG);
+    let gain_setting = std::env::var(SPEAKER_GAIN_DB)
+        .or_else(|_| std::env::var("LARP_DS_SPEAKER_GAIN"))
+        .ok();
+    GAIN.store(gain(gain_setting.as_deref()).to_bits(), Ordering::Relaxed);
+    queue().samples.reserve(BACKLOG);
 
     let page =
         larp_loader::near_data(base + LOOKUP_TABLE, 4096).map_err(|error| error.to_string())?;
@@ -428,7 +478,31 @@ mod tests {
     fn speaker_gain_defaults_and_rejects_invalid_numbers() {
         assert_eq!(gain(Some("0")), 1.0);
         assert_eq!(gain(Some("NaN")), gain(None));
-        assert_eq!(gain(Some("99")), gain(Some("6")));
+        assert_eq!(gain(None), gain(Some("12")));
+        assert_eq!(gain(Some("99")), gain(Some("24")));
+    }
+
+    #[test]
+    fn boosted_speech_is_soft_limited_above_the_knee() {
+        let pre_limiter = LIMITER_KNEE * gain(Some("12"));
+        assert!((pre_limiter - 10.0_f32.powf(6.0 / 20.0)).abs() < 0.000_01);
+        let output = soft_limit(pre_limiter);
+        assert!(output > soft_limit(1.0) && output < 1.0);
+        assert_eq!(soft_limit(-pre_limiter), -output);
+        assert_eq!(soft_limit(LIMITER_KNEE), LIMITER_KNEE);
+        let just_above = LIMITER_KNEE + 0.000_1;
+        assert!((soft_limit(just_above) - just_above).abs() < 0.000_01);
+        assert!(soft_limit(100.0) > output && soft_limit(100.0) < 1.0);
+    }
+
+    #[test]
+    fn speaker_high_pass_removes_dc_before_boosting() {
+        let mut filter = HighPass::default();
+        let boost = gain(None);
+        let initial = filter.process(LIMITER_KNEE, boost);
+        assert!(initial > LIMITER_KNEE && initial < 1.0);
+        let settled = (0..512).fold(initial, |_, _| filter.process(LIMITER_KNEE, boost));
+        assert!(settled.abs() < 0.000_01);
     }
 
     #[test]
@@ -530,8 +604,10 @@ mod tests {
         GROUP.store(old_group, Ordering::Release);
 
         assert_eq!((with_no_channels, with_missing_plane, with_stereo, remaining), (0, 0, FRAME, 0));
+        let mut high_pass = HighPass::default();
         for (i, frame) in output.chunks_exact(4).enumerate() {
-            assert_eq!(frame, &[0.0, (left[i] + right[i]) * 0.5, 0.5, -0.5]);
+            let mono = (left[i] + right[i]) * 0.5;
+            assert_eq!(frame, &[0.0, high_pass.process(mono, 1.0), 0.5, -0.5]);
         }
     }
 
