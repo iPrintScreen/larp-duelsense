@@ -100,7 +100,7 @@ Set variables in the launch environment before starting the runner.
 | `LARP_HAPTICS_GAIN_DB` | Grip gain adjustment in dB. Set a positive value for more grip strength or a negative value for less. |
 | `LARP_HAPTICS_PS5_LAYERS` | Set to `0` to disable the extra road haptics layers. |
 | `LARP_DS_SPEAKER` | Set to `0` to disable onboard speaker routing. |
-| `LARP_DS_SPEAKER_GAIN` | Controller speaker gain in dB. |
+| `LARP_DS_SPEAKER_GAIN_DB` | Defaults to +12 dB after a 250 Hz high-pass filter at 48 kHz and before soft limiting from -6 dBFS. |
 | `LARP_DS_COP_SCANNER` | Routes police dispatch to the active DualSense speaker by default (`1`). Set to `0` or `false` for stock dispatch routing. |
 | `LARP_DS_SPEED_LIMITER` | Set to `0` to disable the adaptive speed limiter. |
 

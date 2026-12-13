@@ -18,7 +18,7 @@ Set these variables in your launcher before it starts the runner. For setup inst
 | `LARP_HAPTICS_GAIN_DB` | float dB | `8.0` | Gain in dB applied to the `PadHaptics` USB actuator stream. Also adjustable live (`0` to `+14 dB`) in `F10 → Controls`. |
 | `LARP_HAPTICS_PS5_LAYERS` | `0`, `1` | enabled | Set to `0` to disable the extra road haptics layers. |
 | `LARP_DS_SPEAKER` | 0, 1 | enabled | Set to 0 to disable onboard USB speaker routing. |
-| `LARP_DS_SPEAKER_GAIN` | float dB | -6 dB | Adjusts the controller speaker separately from grip haptics. Clamped to -24 through +6 dB. |
+| `LARP_DS_SPEAKER_GAIN_DB` | float dB | +12 dB | Sets speaker gain after the 250 Hz high-pass filter at 48 kHz and before soft limiting from -6 dBFS. Clamped to -24 through +24 dB. |
 | `LARP_DS_COP_SCANNER` | 0, 1, false, true | enabled | Routes police dispatch to the active controller speaker. Set to 0 or false for stock dispatch routing. |
 | `LARP_DS_SPEED_LIMITER` | 0, 1 | enabled | Set to 0 to disable R2 route-speed hold. |
 | `LARP_DS_SPEED_DIAGNOSTICS` | `0`, `1` | enabled | Set to `0` to turn off route-speed diagnostic samples. |

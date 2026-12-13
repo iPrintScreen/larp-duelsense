@@ -10,7 +10,7 @@ Triggers use HID. Grip haptics and the onboard speaker use the separate four-cha
 
 ## Can I adjust the speaker and grip strength separately?
 
-Yes. Set `LARP_DS_SPEAKER_GAIN` for the speaker and `LARP_HAPTICS_GAIN_DB` for the grips. Set `LARP_DS_COP_SCANNER=0` to keep police dispatch on its stock route. See [gain setup](setup-and-quickstart.md#adjust-grip-and-speaker-gain).
+Yes. Set `LARP_DS_SPEAKER_GAIN_DB` for the speaker and `LARP_HAPTICS_GAIN_DB` for the grips. Set `LARP_DS_COP_SCANNER=0` to keep police dispatch on its stock route. See [gain setup](setup-and-quickstart.md#adjust-grip-and-speaker-gain).
 
 ## How do I use the R2 speed hold?
 

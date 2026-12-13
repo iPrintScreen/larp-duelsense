@@ -35,10 +35,10 @@ Set environment variables in your launcher before it starts the runner. These ar
 
 ```powershell
 $env:LARP_HAPTICS_GAIN_DB = '3'
-$env:LARP_DS_SPEAKER_GAIN = '0'
+$env:LARP_DS_SPEAKER_GAIN_DB = '12'
 $env:LARP_DS_COP_SCANNER = '1'
 ```
 
-Grip gain and speaker gain are independent. Speaker gain defaults to **−6 dB** and is capped at **+6 dB**. Set `LARP_DS_COP_SCANNER=0` for stock police dispatch routing while leaving other controller speaker audio enabled. In builds that expose the setting, grip gain is also adjustable live in **F10 → Controls**. See the [full environment reference](environment-variables.md#input-mouse--dualsense).
+Grip gain and speaker gain are independent. Speaker gain defaults to **+12 dB**. At 48 kHz, the speaker chain applies a 250 Hz high-pass filter before gain, then soft-limits peaks starting at -6 dBFS. Set `LARP_DS_COP_SCANNER=0` for stock police dispatch routing while leaving other controller speaker audio enabled. In builds that expose the setting, grip gain is also adjustable live in **F10 → Controls**. See the [full environment reference](environment-variables.md#input-mouse--dualsense).
 
 For launch and controller issues, see [Troubleshooting](troubleshooting-and-crashes.md). For downloads and updates, see [Releases](releases.md).

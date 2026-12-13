@@ -13,7 +13,7 @@ Set `LARP_CONTROLS=pad` to use gamepad mode and `LARP_PROMPTS=playstation` to se
 | Feature | How to use it |
 |---|---|
 | Grip haptics | The four-channel, 48 kHz USB endpoint carries stereo grip haptics on channels 3–4. Adjust strength with `LARP_HAPTICS_GAIN_DB`. |
-| Onboard speaker | The same endpoint carries the mono speaker mix on channel 2. Adjust it with `LARP_DS_SPEAKER_GAIN`. Set `LARP_DS_COP_SCANNER=0` to keep police dispatch on its stock route. |
+| Onboard speaker | The same endpoint carries the mono speaker mix on channel 2. Adjust it with `LARP_DS_SPEAKER_GAIN_DB`. Set `LARP_DS_COP_SCANNER=0` to keep police dispatch on its stock route. |
 | Adaptive triggers | In Strong mode, eligible weapon effects get extra resistance and driving effects retain their native strengths. Set `LARP_DS_TRIGGER_STRENGTH` to choose the intensity. |
 | R2 route-speed hold | Rest R2 against the notch to follow the route target when available. Press through for full throttle. Ease back to the notch to resume after rearm. |
 | Touchpad | Drag with one finger to pan the map and pinch with two to zoom. Set `LARP_DS_TOUCHPAD=map` for map gestures only or `0` to disable capacitive gestures. |
