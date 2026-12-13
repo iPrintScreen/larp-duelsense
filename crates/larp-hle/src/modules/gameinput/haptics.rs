@@ -83,6 +83,15 @@ static PS5_BAND: AtomicBool = AtomicBool::new(false);
 static PS5_LAYERS_HOOKED: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static PS5_LAYERS_ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static USB_PCM_READY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+pub(super) fn usb_pcm_active() -> bool {
+    USB_PCM_READY.load(Ordering::Acquire)
+        && ACTIVE.load(Ordering::Acquire)
+        && !STOPPING.load(Ordering::Acquire)
+}
 
 /// Port the audio category gate from larpcity/larp#3116. Install the hook
 /// before title threads run and switch it with data as the endpoint comes and goes.
@@ -121,12 +130,18 @@ fn install_ps5_layers(base: usize, size: usize) {
 }
 
 #[cfg(windows)]
-struct Ps5LayerEndpoint(bool);
+struct UsbPcmEndpoint(bool);
 
 #[cfg(windows)]
-impl Ps5LayerEndpoint {
-    fn refresh(&self) {
-        if self.0 {
+impl UsbPcmEndpoint {
+    fn start(rate: u32, channels: usize) -> Self {
+        let ready = rate == RATE && channels == 4;
+        USB_PCM_READY.store(ready, Ordering::Release);
+        Self(ready)
+    }
+
+    fn refresh_road_layers(&self) {
+        if self.0 && PS5_LAYERS_HOOKED.load(Ordering::Acquire) {
             let active = ACTIVE.load(Ordering::Acquire) && !STOPPING.load(Ordering::Acquire);
             if PS5_LAYERS_ACTIVE.swap(active, Ordering::AcqRel) != active {
                 tracing::info!(active, "haptics: PS5 road layers");
@@ -136,8 +151,9 @@ impl Ps5LayerEndpoint {
 }
 
 #[cfg(windows)]
-impl Drop for Ps5LayerEndpoint {
+impl Drop for UsbPcmEndpoint {
     fn drop(&mut self) {
+        USB_PCM_READY.store(false, Ordering::Release);
         if self.0 && PS5_LAYERS_ACTIVE.swap(false, Ordering::AcqRel) {
             tracing::info!(active = false, "haptics: PS5 road layers");
         }
@@ -842,10 +858,8 @@ mod player {
             let render: IAudioRenderClient = client.GetService()?;
             client.Start()?;
             let _speaker_endpoint = speaker::Endpoint::start(rate, channels);
-            let road_layers = super::Ps5LayerEndpoint(
-                rate == RATE && channels == 4 && super::PS5_LAYERS_HOOKED.load(Ordering::Acquire),
-            );
-            road_layers.refresh();
+            let usb_pcm = super::UsbPcmEndpoint::start(rate, channels);
+            usb_pcm.refresh_road_layers();
             tracing::info!(
                 name,
                 channels,
@@ -865,7 +879,7 @@ mod player {
                 if STOPPING.load(Ordering::Acquire) {
                     break;
                 }
-                road_layers.refresh();
+                usb_pcm.refresh_road_layers();
                 let padding = client.GetCurrentPadding()?;
                 if padding >= target {
                     continue;

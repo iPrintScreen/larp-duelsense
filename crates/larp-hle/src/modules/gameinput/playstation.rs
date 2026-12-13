@@ -1299,12 +1299,21 @@ mod host {
         sync_active_hooks,
     };
 
+    fn preserve_usb_audio_haptics(report: &mut [u8], enabled: bool) {
+        if enabled && let [0x02, flags, ..] = report {
+            // Match the SDL custom report: keep rumble emulation enabled without
+            // asserting the bit that disables the wired PCM actuator stream.
+            *flags &= !0x02;
+        }
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq)]
     struct NativeOutput {
         motors: (u16, u16),
         triggers: Triggers,
         lightbar: Option<[u8; 3]>,
         speaker: bool,
+        usb_pcm: bool,
     }
 
     impl NativeOutput {
@@ -1335,6 +1344,7 @@ mod host {
             triggers: Triggers { right: [0x21; 11], ..Triggers::default() },
             lightbar: None,
             speaker: false,
+            usb_pcm: false,
         };
         let before = sent;
         let wanted = NativeOutput {
@@ -1357,6 +1367,28 @@ mod host {
             assert!(sent == if succeeds { wanted } else { before });
         }
         assert_eq!(sent.try_send(wanted, |_| panic!("output already sent")), None);
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn native_usb_pcm_preserves_triggers_motors_and_non_usb_reports() {
+        let mut usb = rumble_report_with_lightbar(
+            Sony::DualSense, false, 64, (u16::MAX, 0),
+            Triggers { right: effect_off(), ..Triggers::default() }, None, true,
+        );
+        let stock = usb.clone();
+        preserve_usb_audio_haptics(&mut usb, false);
+        assert_eq!(usb, stock);
+        preserve_usb_audio_haptics(&mut usb, true);
+        assert_eq!(usb[1], stock[1] & !0x02);
+        assert_eq!(usb[2..], stock[2..]);
+
+        for (pad, bluetooth) in [(Sony::DualSense, true), (Sony::DualShock4, false)] {
+            let mut report = release_report(pad, bluetooth, 64, false);
+            let stock = report.clone();
+            preserve_usb_audio_haptics(&mut report, true);
+            assert_eq!(report, stock);
+        }
     }
 
     /// How often to look for newly connected pads.
@@ -1879,6 +1911,7 @@ mod host {
             triggers: Triggers { left: [0xFF; 11], right: [0xFF; 11] },
             lightbar: None,
             speaker: false,
+            usb_pcm: false,
         };
         use super::super::speaker;
         let speaker_capable = kind == Sony::DualSense && !bluetooth;
@@ -1901,8 +1934,10 @@ mod host {
                 triggers: wanted_triggers,
                 lightbar: lightbar(),
                 speaker: speaker_capable && !headphones && speaker::wants_hid(),
+                usb_pcm: speaker_capable && super::super::haptics::usb_pcm_active(),
             };
             let speaker_changed = output.speaker != sent.speaker;
+            let usb_pcm_changed_from = sent.usb_pcm;
             if reports.output > 0 && !wrote.is_null() {
                 if let Some(written) = sent.try_send(output, |outgoing_triggers| {
                     let mut report = rumble_report_with_lightbar(
@@ -1914,11 +1949,15 @@ mod host {
                         output.lightbar,
                         true,
                     );
+                    preserve_usb_audio_haptics(&mut report, output.usb_pcm);
                     if speaker_changed {
                         speaker::set_hid(&mut report[1..], output.speaker);
                     }
                     if !write(handle, wrote, &report) {
                         return false;
+                    }
+                    if output.usb_pcm != usb_pcm_changed_from {
+                        tracing::info!(active = output.usb_pcm, "DualSense native USB PCM output mode");
                     }
                     if speaker_changed {
                         speaker::hid_ready(output.speaker);
@@ -2128,7 +2167,8 @@ mod host {
             left: effect_off(),
             right: effect_off(),
         };
-        let report = rumble_report_with_lightbar(kind, bluetooth, output_len, (0, 0), off, None, false);
+        let mut report = rumble_report_with_lightbar(kind, bluetooth, output_len, (0, 0), off, None, false);
+        preserve_usb_audio_haptics(&mut report, super::super::haptics::usb_pcm_active());
         if !write(handle, wrote, &report) {
             tracing::debug!(
                 pad = kind.name(),
