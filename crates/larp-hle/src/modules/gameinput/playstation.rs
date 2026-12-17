@@ -373,7 +373,7 @@ fn lock_triggers(slot: &'static std::sync::Mutex<Triggers>) -> Triggers {
 }
 
 /// Live PS5-style trigger effect intensity (`0xFF` = not overridden live; falls
-/// back to `LARP_DS_TRIGGER_STRENGTH` env var, defaulting to `Strong`).
+/// back to `LARP_DS_TRIGGER_STRENGTH` env var, defaulting to `Medium`).
 static LIVE_TRIGGER_INTENSITY: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(0xFF);
 
@@ -2957,6 +2957,7 @@ mod tests {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
+                LIVE_TRIGGER_INTENSITY.store(0xFF, Ordering::Release);
                 RELEASING.store(false, Ordering::Release);
                 CONNECTED_NOW.store(false, Ordering::Release);
                 sync_active_hooks();
@@ -2965,6 +2966,7 @@ mod tests {
             }
         }
         let _reset = Reset;
+        set_live_trigger_intensity("strong");
 
         // 1. Repeated shutdown when the PS5 backend was never initialized:
         //    idempotent, returns false, and never spawns the haptics thread.

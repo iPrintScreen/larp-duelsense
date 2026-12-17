@@ -73,8 +73,8 @@ pub(super) const STARTS: &[Start] = &[
         key: "ds_trigger_strength",
         store: Store::Menu,
         values: &[
-            ("strong", "look.intensity.strong"),
             ("medium", "look.intensity.medium"),
+            ("strong", "look.intensity.strong"),
             ("weak", "look.intensity.weak"),
             ("off", "menu.choice.off"),
         ],

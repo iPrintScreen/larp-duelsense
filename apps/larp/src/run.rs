@@ -863,6 +863,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             _ => None,
         }),
         ("ds_trigger_strength", "LARP_DS_TRIGGER_STRENGTH", |v| match v {
+            "strong" => Some("strong"),
             "medium" => Some("medium"),
             "weak" => Some("weak"),
             "off" => Some("off"),

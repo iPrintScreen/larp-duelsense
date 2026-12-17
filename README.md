@@ -95,7 +95,7 @@ Set variables in the launch environment before starting the runner.
 | Variable | Behavior |
 |---|---|
 | `LARP_DS_LOG_TRIGGERS` | Trigger payload and boost-decision diagnostics. Disabled by default. Set to `1` to enable. |
-| `LARP_DS_TRIGGER_STRENGTH` | `strong` (default), `medium`, `weak`, or `off`. |
+| `LARP_DS_TRIGGER_STRENGTH` | `medium` (default), `strong`, `weak`, or `off`. |
 | `LARP_DS_HAPTICS` | Set to `0` to turn off USB grip haptics. |
 | `LARP_HAPTICS_GAIN_DB` | Grip gain adjustment in dB. Set a positive value for more grip strength or a negative value for less. |
 | `LARP_HAPTICS_PS5_LAYERS` | Set to `0` to disable the extra road haptics layers. |

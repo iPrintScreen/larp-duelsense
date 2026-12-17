@@ -18,7 +18,7 @@ pub(super) enum Intensity {
 impl Intensity {
     pub(super) fn parse(raw: Option<&str>) -> Self {
         let Some(val) = raw.map(str::trim) else {
-            return Self::Strong;
+            return Self::Medium;
         };
         if val.eq_ignore_ascii_case("off")
             || val == "0"
@@ -33,7 +33,10 @@ impl Intensity {
         if val.eq_ignore_ascii_case("medium") || val.eq_ignore_ascii_case("mid") {
             return Self::Medium;
         }
-        Self::Strong
+        if val.eq_ignore_ascii_case("strong") {
+            return Self::Strong;
+        }
+        Self::Medium
     }
 
     pub(super) fn from_raw(raw: u8) -> Self {
@@ -416,7 +419,8 @@ mod tests {
 
     #[test]
     fn intensity_parser_trims_and_scales_encoded_effects() {
-        assert_eq!(Intensity::parse(None), Intensity::Strong);
+        assert_eq!(Intensity::parse(None), Intensity::Medium);
+        assert_eq!(Intensity::parse(Some("invalid")), Intensity::Medium);
         assert_eq!(Intensity::parse(Some("strong ")), Intensity::Strong);
         assert_eq!(Intensity::parse(Some(" Medium ")), Intensity::Medium);
         assert_eq!(Intensity::parse(Some("weak")), Intensity::Weak);
